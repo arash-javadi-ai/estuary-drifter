@@ -60,7 +60,9 @@ Manual tests (wait for `NORMAL`, press the red button, hold buttons for about a 
 The story sequence and the dashboard connection have been run. The manual tests are expectations from the code and have not all been checked.
 
 ## Dashboard
-Open `dashboard.html` (or the GitHub Pages copy) while the simulation is running. The ESP32 publishes to the public broker `broker.hivemq.com` on topic `estuary-drifter-demo-7f3a9c/node1/data`, and the page subscribes over secure WebSocket.
+**Live dashboard:** https://arash-javadi-ai.github.io/estuary-drifter/dashboard.html
+
+Open it while the simulation is running. The ESP32 publishes to the public broker `broker.hivemq.com` on topic `estuary-drifter-demo-7f3a9c/node1/data`, and the page subscribes over secure WebSocket.
 
 The broker is public: anyone who knows the topic can read or publish to it, and two running copies will mix their readings. The page keeps no history after reload.
 
