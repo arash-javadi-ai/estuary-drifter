@@ -49,7 +49,7 @@ struct Baseline {
   }
 };
 Baseline bTemp, bTurb, bSal, bChl;
-const uint32_t WARMUP = 20;
+const uint32_t WARMUP = 10;
 
 // Store-and-forward buffer for when the link is down.
 const int BUF = 120;
@@ -75,22 +75,22 @@ float median5(int pin) {
 // Story mode adds a scripted storm, then a bloom, on top of the knob values.
 void applyStory(Reading& r) {
   if (!story) return;
-  uint32_t s = ((millis() - storyStart) / 1000) % 90;
+  uint32_t s = ((millis() - storyStart) / 1000) % 50;
   static uint32_t last = 999;
   if (s == 1 && last != s)  Serial.println("\n~~ Calm water. The drifter learns what is normal. ~~");
-  if (s == 30 && last != s) Serial.println("\n~~ A storm arrives: fresh, muddy water floods the estuary. ~~");
-  if (s == 60 && last != s) Serial.println("\n~~ Calm returns, nutrients remain... plankton start to bloom. ~~");
+  if (s == 15 && last != s) Serial.println("\n~~ A storm arrives: fresh, muddy water floods the estuary. ~~");
+  if (s == 30 && last != s) Serial.println("\n~~ Calm returns, nutrients remain... plankton start to bloom. ~~");
   last = s;
-  if (s >= 30 && s < 45) { r.sal = max(r.sal - 4.0f, 0.0f); r.turb = min(r.turb + 40.0f, 95.0f); }
-  if (s >= 60 && s < 80) { r.chl = min(r.chl + (s - 59) * 3.0f, 45.0f); }
+  if (s >= 15 && s < 23) { r.sal = max(r.sal - 4.0f, 0.0f); r.turb = min(r.turb + 40.0f, 95.0f); }
+  if (s >= 30 && s < 42) { r.chl = min(r.chl + (s - 29) * 4.0f, 45.0f); }
 }
 
 Reading sample() {
   Reading r;
   r.seq = ++seq;
   r.seconds = millis() / 1000;
-  temps.requestTemperatures();
-  r.temp  = temps.getTempCByIndex(0);
+  r.temp  = temps.getTempCByIndex(0);   // result of the previous request
+  temps.requestTemperatures();          // does not block
   r.light = 100.0f * (4095 - median5(PIN_LIGHT)) / 4095;  // brighter = higher
   r.turb  = 100.0f * median5(PIN_TURB) / 4095;            // NTU (stand-in)
   r.sal   = 35.0f * median5(PIN_SAL) / 4095;              // PSU (stand-in)
@@ -119,14 +119,15 @@ Reading sample() {
   return r;
 }
 
-bool publish(const Reading& r) {
+// retain: the broker keeps the newest live reading, so a new viewer sees it at once.
+bool publish(const Reading& r, bool retain) {
   char msg[320];
   snprintf(msg, sizeof(msg),
     "{\"seq\":%lu,\"t\":%lu,\"temp\":%.2f,\"light\":%.1f,\"turb\":%.1f,\"sal\":%.2f,"
     "\"chl\":%.2f,\"score\":%.2f,\"state\":\"%s\",\"lat\":%.5f,\"lon\":%.5f,\"queued\":%d}",
     (unsigned long)r.seq, (unsigned long)r.seconds, r.temp, r.light, r.turb, r.sal,
     r.chl, r.score, STATE_NAME[r.state], r.lat, r.lon, stored);
-  return mqtt.publish(TOPIC, msg);
+  return mqtt.publish(TOPIC, msg, retain);
 }
 
 void enqueue(const Reading& r) {
@@ -141,7 +142,10 @@ void keepConnected() {
   lastRetry = millis();
   if (WiFi.status() != WL_CONNECTED) return;
   String id = "drifter-" + String((uint32_t)esp_random(), HEX);
-  if (mqtt.connect(id.c_str())) Serial.println("Cloud connected");
+  if (mqtt.connect(id.c_str())) {
+    Serial.println("Cloud connected");
+    lastSend = 0;   // report immediately
+  }
 }
 
 // Screen: status, live chlorophyll trace, and plankton that multiply with it.
@@ -203,6 +207,9 @@ void setup() {
   WiFi.begin(WIFI_SSID, "", 6);
   mqtt.setServer(BROKER, 1883);
   mqtt.setBufferSize(384);
+  mqtt.setKeepAlive(120);   // the simulator runs slower than real time
+  temps.setWaitForConversion(false);
+  temps.requestTemperatures();
   Serial.println("Estuary Drifter started. Blue = cut/restore link. Red = story mode on/off.");
   storyStart = millis();
 }
@@ -228,7 +235,7 @@ void loop() {
   storyWasUp = storyUp;
 
   static uint32_t lastFrame = 0, frame = 0;
-  if (millis() - lastFrame >= 150) {
+  if (millis() - lastFrame >= 400) {
     lastFrame = millis();
     frame++;
     animateRing(frame);
@@ -243,10 +250,10 @@ void loop() {
     State before = (State)latest.state;
     latest = sample();
     // Edge decision: send often during events, rarely in quiet water.
-    uint32_t every = latest.state >= WATCH ? 2000 : 6000;
+    uint32_t every = latest.state == NORMAL ? 2000 : 1000;
     if (latest.state != before || millis() - lastSend >= every) {
       lastSend = millis();
-      if (!mqtt.connected() || !publish(latest)) enqueue(latest);
+      if (!mqtt.connected() || !publish(latest, stored == 0)) enqueue(latest);
       Serial.printf("#%lu %s temp=%.1f sal=%.1f chl=%.1f turb=%.0f z=%.1f queued=%d\n",
         (unsigned long)latest.seq, STATE_NAME[latest.state], latest.temp, latest.sal,
         latest.chl, latest.turb, latest.score, stored);
@@ -257,7 +264,7 @@ void loop() {
   }
 
   // Send buffered readings, oldest first, one per pass.
-  if (stored > 0 && mqtt.connected() && publish(buffer[head])) {
+  if (stored > 0 && mqtt.connected() && publish(buffer[head], false)) {
     head = (head + 1) % BUF;
     stored--;
     delay(50);

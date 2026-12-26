@@ -14,10 +14,10 @@ Estuaries change quickly: storms bring fresh, muddy water, and plankton can bloo
 sensors -> ESP32 (filter, learn, classify) -> Wi-Fi -> MQTT broker -> dashboard.html
 ```
 1. Once a second the ESP32 reads the sensors. Each analogue reading is the median of five.
-2. For the first 20 readings it learns the normal chlorophyll, temperature, turbidity and salinity.
+2. For the first 10 readings it learns the normal chlorophyll, temperature, turbidity and salinity.
 3. It scores each new reading by its distance from the running mean, in standard deviations (`z`).
 4. It learns only from ordinary water, so an event does not become the new normal.
-5. It sends data every 6 s in quiet water and every 2 s during an alert.
+5. It sends data every 2 s in quiet water and every 1 s while learning or alerting (simulated time).
 6. If the link is down it keeps up to 120 readings and sends them later, oldest first.
 
 | State | Meaning | Ring colour |
@@ -45,7 +45,7 @@ sensors -> ESP32 (filter, learn, classify) -> Wi-Fi -> MQTT broker -> dashboard.
 | Red button | 12 | Story mode on/off |
 
 ## Try it
-Press play. **Story mode** runs a 90-second loop of simulated time: calm water, a storm (`WATCH`), calm, then a bloom (`BLOOM?`). The simulator can run much slower than real time, so allow several minutes.
+Press play. **Story mode** runs a 50-second loop of simulated time: calm water, a storm (`WATCH`), calm, then a bloom (`BLOOM?`). The simulator can run much slower than real time, so allow several minutes.
 
 Manual tests (wait for `NORMAL`, press the red button, hold buttons for about a second):
 
@@ -62,7 +62,7 @@ The story sequence and the dashboard connection have been run. The manual tests 
 ## Dashboard
 **Live dashboard:** https://arash-javadi-ai.github.io/estuary-drifter/dashboard.html
 
-Open it while the simulation is running. The ESP32 publishes to the public broker `broker.hivemq.com` on topic `estuary-drifter-demo-7f3a9c/node1/data`, and the page subscribes over secure WebSocket.
+Open it while the simulation is running, and keep the Wokwi window visible (a hidden tab pauses the simulation). The page shows the connection path, the age of the last message, a state history and the raw messages. The broker keeps the newest live reading, so a newly opened page shows it at once, marked as saved. The ESP32 publishes to the public broker `broker.hivemq.com` on topic `estuary-drifter-demo-7f3a9c/node1/data`, and the page subscribes over secure WebSocket.
 
 The broker is public: anyone who knows the topic can read or publish to it, and two running copies will mix their readings. The page keeps no history after reload.
 

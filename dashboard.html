@@ -5,73 +5,136 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Estuary Drifter dashboard</title>
 <style>
-  body{margin:0;padding:24px;background:#07131d;color:#e6f1f7;font:15px system-ui,sans-serif}
-  header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  *{box-sizing:border-box}
+  body{margin:0;padding:22px;background:#07131d;color:#e6f1f7;font:15px system-ui,sans-serif}
+  header{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
   h1{font-size:22px;margin:0;flex:1}
+  a.btn{color:#07131d;background:#3cc8e8;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:600}
   #state{padding:8px 18px;border-radius:99px;background:#243b4d;font-weight:700}
-  #state.NORMAL{background:#146c43}#state.WATCH{background:#9a6700}
-  #state.BLOOM{background:#b42318}#state.FAULT{background:#6b21a8}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:20px}
-  .card{background:#0e2030;border:1px solid #1d3a50;border-radius:14px;padding:16px}
-  .card b{display:block;font-size:30px;margin:4px 0}
-  canvas{width:100%;height:60px}
+  .NORMAL{background:#146c43!important}.WATCH{background:#9a6700!important}
+  .BLOOM{background:#b42318!important}.FAULT{background:#6b21a8!important}
+  .card{background:#0e2030;border:1px solid #1d3a50;border-radius:14px;padding:14px}
   small{color:#8fb0c4}
+  .flow{display:flex;align-items:center;gap:10px;margin-top:16px}
+  .node{min-width:130px;text-align:center}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#52687a;margin-right:6px}
+  .on .dot{background:#2fd67b}.old .dot{background:#e8b33c}
+  .wire{flex:1;height:3px;background:#1d3a50;position:relative;overflow:hidden}
+  .wire.go::after{content:"";position:absolute;inset:0;width:30%;background:#3cc8e8;animation:go .6s linear}
+  @keyframes go{from{left:-30%}to{left:100%}}
+  #banner{margin-top:12px;padding:12px 14px;border-radius:10px;background:#3a2f10;border:1px solid #6d5716}
+  #banner.live{background:#10321f;border-color:#1d6b40}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:12px}
+  .card b{display:block;font-size:28px;margin:2px 0}
+  canvas{width:100%;height:56px}
+  #timeline{display:flex;gap:2px;height:22px;margin-top:8px}
+  #timeline i{flex:1;max-width:14px;background:#243b4d;border-radius:2px}
+  #feed{font:12px ui-monospace,monospace;height:170px;overflow:auto;margin:8px 0 0;white-space:pre;color:#9fe7b8}
+  .wide{margin-top:12px}
 </style>
 </head>
 <body>
 <header>
   <h1>Estuary Drifter</h1>
-  <small id="link">Connecting…</small>
+  <a class="btn" href="https://wokwi.com/projects/484477194155991041" target="_blank" rel="noopener">Open the device in Wokwi</a>
   <span id="state">WAITING</span>
 </header>
+
+<div class="flow">
+  <div class="card node" id="n-device"><span class="dot"></span>Wokwi ESP32<br><small id="t-device">no data yet</small></div>
+  <div class="wire" id="w1"></div>
+  <div class="card node" id="n-broker"><span class="dot"></span>Cloud broker<br><small id="t-broker">connecting</small></div>
+  <div class="wire" id="w2"></div>
+  <div class="card node on"><span class="dot"></span>This dashboard<br><small id="t-count">0 messages</small></div>
+</div>
+<div id="banner">Connecting to the cloud…</div>
+
 <div class="grid" id="grid"></div>
-<p><small>Simulated data from a Wokwi ESP32, sent through a public test broker. <span id="meta"></span></small></p>
+<div class="card wide"><small>State history (newest on the right)</small><div id="timeline"></div></div>
+<div class="card wide"><small>Raw messages received from the device</small><div id="feed">Nothing received yet.</div></div>
+<p><small>Simulated data, sent through a public test broker. <span id="meta"></span></small></p>
+
 <script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
 <script>
 const TOPIC = 'estuary-drifter-demo-7f3a9c/node1/data';
 const FIELDS = [['chl','Chlorophyll (µg/L)'],['temp','Temperature (°C)'],['sal','Salinity (PSU)'],
                 ['turb','Turbidity (NTU)'],['light','Light (%)'],['score','Anomaly score (z)']];
+const $ = id => document.getElementById(id);
 const rows = new Map();
-const grid = document.getElementById('grid');
+let count = 0, lastLive = 0, connected = false;
+
 for (const [k, label] of FIELDS) {
-  grid.insertAdjacentHTML('beforeend',
-    `<div class="card"><small>${label}</small><b id="v-${k}">–</b><canvas id="c-${k}" width="300" height="60"></canvas></div>`);
+  $('grid').insertAdjacentHTML('beforeend',
+    `<div class="card"><small>${label}</small><b id="v-${k}">–</b><canvas id="c-${k}" width="300" height="56"></canvas></div>`);
 }
 function spark(k, data) {
-  const c = document.getElementById('c-' + k), g = c.getContext('2d');
-  const lo = Math.min(...data), hi = Math.max(...data), span = hi - lo || 1;
+  const c = $('c-' + k), g = c.getContext('2d');
+  const lo = Math.min(...data), hi = Math.max(...data), span = hi - lo;
   g.clearRect(0, 0, c.width, c.height);
-  g.strokeStyle = '#3cc8e8'; g.lineWidth = 2; g.beginPath();
+  g.strokeStyle = '#3cc8e8'; g.fillStyle = '#3cc8e8'; g.lineWidth = 2; g.beginPath();
   data.forEach((v, i) => {
-    const x = i / Math.max(data.length - 1, 1) * c.width;
-    const y = c.height - 4 - (v - lo) / span * (c.height - 8);
+    const x = i / Math.max(data.length - 1, 1) * (c.width - 6) + 3;
+    const y = span ? c.height - 4 - (v - lo) / span * (c.height - 8) : c.height / 2;
     i ? g.lineTo(x, y) : g.moveTo(x, y);
   });
   g.stroke();
 }
+function pulse(id) {
+  const w = $(id);
+  w.classList.remove('go'); void w.offsetWidth; w.classList.add('go');
+}
+function status() {
+  const age = lastLive ? Math.round((Date.now() - lastLive) / 1000) : null;
+  const live = age !== null && age < 20;
+  $('n-broker').className = 'card node' + (connected ? ' on' : '');
+  $('t-broker').textContent = connected ? 'connected' : 'not connected';
+  $('n-device').className = 'card node' + (live ? ' on' : rows.size ? ' old' : '');
+  $('t-device').textContent = age !== null ? `last data ${age} s ago` : rows.size ? 'saved reading only' : 'no data yet';
+  $('banner').className = live ? 'live' : '';
+  $('banner').textContent = !connected ? 'Connecting to the cloud…'
+    : live ? 'LIVE: receiving data from the Wokwi device.'
+    : rows.size ? 'Showing the last saved reading. Press play in Wokwi and keep that window visible to see live data.'
+    : 'Connected. Press play in Wokwi and keep that window visible.';
+}
+
 const client = mqtt.connect('wss://broker.hivemq.com:8884/mqtt');
-const link = document.getElementById('link');
-client.on('connect', () => { link.textContent = 'Cloud connected'; client.subscribe(TOPIC); });
-client.on('offline', () => { link.textContent = 'Offline'; });
-client.on('message', (_, payload) => {
+client.on('connect', () => { connected = true; client.subscribe(TOPIC); status(); });
+client.on('close', () => { connected = false; status(); });
+client.on('message', (_, payload, packet) => {
   let d;
-  try { d = JSON.parse(payload); } catch { return; }
-  if (!Number.isFinite(d.seq)) return;
+  const text = payload.toString();
+  try { d = JSON.parse(text); } catch { return; }
+  if (!d || !Number.isFinite(d.seq)) return;
   // A live reading (nothing queued) older than what we hold means the device restarted.
-  if (d.queued === 0 && d.seq < Math.max(0, ...rows.keys())) rows.clear();
+  if (!packet.retain && d.queued === 0 && d.seq < Math.max(0, ...rows.keys())) rows.clear();
   rows.set(d.seq, d);  // buffered readings arrive late, so order by sequence number
-  const all = [...rows.values()].sort((a, b) => a.seq - b.seq).slice(-100);
+  if (rows.size > 200) rows.delete(Math.min(...rows.keys()));
+  if (!packet.retain) { lastLive = Date.now(); count++; pulse('w1'); pulse('w2'); }
+
+  const all = [...rows.values()].sort((a, b) => a.seq - b.seq).slice(-80);
   const now = all[all.length - 1];
   for (const [k] of FIELDS) {
-    document.getElementById('v-' + k).textContent = Number(now[k]).toFixed(1);
+    $('v-' + k).textContent = Number(now[k]).toFixed(1);
     spark(k, all.map(r => Number(r[k])));
   }
-  const s = document.getElementById('state');
-  s.textContent = String(now.state);
-  s.className = String(now.state).replace('?', '');
-  document.getElementById('meta').textContent =
-    `Reading ${now.seq} · position ${Number(now.lat).toFixed(4)}, ${Number(now.lon).toFixed(4)} · queued ${now.queued}`;
+  $('state').textContent = String(now.state);
+  $('state').className = String(now.state).replace('?', '');
+  $('timeline').replaceChildren(...all.map(r => {
+    const i = document.createElement('i');
+    const cls = String(r.state).replace('?', '');
+    if (/^[A-Z]+$/.test(cls)) i.className = cls;
+    i.title = `#${r.seq} ${r.state}`;
+    return i;
+  }));
+  const line = `${new Date().toLocaleTimeString()}  ${packet.retain ? '[saved] ' : ''}${text}`;
+  const old = count + (packet.retain ? 0 : -1) ? $('feed').textContent.split('\n') : [];
+  $('feed').textContent = [line, ...old].slice(0, 30).join('\n');
+  $('t-count').textContent = `${count} live messages`;
+  $('meta').textContent = `Reading ${now.seq} · position ${Number(now.lat).toFixed(4)}, ${Number(now.lon).toFixed(4)} · queued ${now.queued}`;
+  status();
 });
+setInterval(status, 1000);
+status();
 </script>
 </body>
 </html>
