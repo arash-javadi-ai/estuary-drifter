@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estuary Drifter dashboard</title>
+<style>
+  body{margin:0;padding:24px;background:#07131d;color:#e6f1f7;font:15px system-ui,sans-serif}
+  header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  h1{font-size:22px;margin:0;flex:1}
+  #state{padding:8px 18px;border-radius:99px;background:#243b4d;font-weight:700}
+  #state.NORMAL{background:#146c43}#state.WATCH{background:#9a6700}
+  #state.BLOOM{background:#b42318}#state.FAULT{background:#6b21a8}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:20px}
+  .card{background:#0e2030;border:1px solid #1d3a50;border-radius:14px;padding:16px}
+  .card b{display:block;font-size:30px;margin:4px 0}
+  canvas{width:100%;height:60px}
+  small{color:#8fb0c4}
+</style>
+</head>
+<body>
+<header>
+  <h1>Estuary Drifter</h1>
+  <small id="link">Connecting…</small>
+  <span id="state">WAITING</span>
+</header>
+<div class="grid" id="grid"></div>
+<p><small>Simulated data from a Wokwi ESP32, sent through a public test broker. <span id="meta"></span></small></p>
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+const TOPIC = 'estuary-drifter-demo-7f3a9c/node1/data';
+const FIELDS = [['chl','Chlorophyll (µg/L)'],['temp','Temperature (°C)'],['sal','Salinity (PSU)'],
+                ['turb','Turbidity (NTU)'],['light','Light (%)'],['score','Anomaly score (z)']];
+const rows = new Map();
+const grid = document.getElementById('grid');
+for (const [k, label] of FIELDS) {
+  grid.insertAdjacentHTML('beforeend',
+    `<div class="card"><small>${label}</small><b id="v-${k}">–</b><canvas id="c-${k}" width="300" height="60"></canvas></div>`);
+}
+function spark(k, data) {
+  const c = document.getElementById('c-' + k), g = c.getContext('2d');
+  const lo = Math.min(...data), hi = Math.max(...data), span = hi - lo || 1;
+  g.clearRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#3cc8e8'; g.lineWidth = 2; g.beginPath();
+  data.forEach((v, i) => {
+    const x = i / Math.max(data.length - 1, 1) * c.width;
+    const y = c.height - 4 - (v - lo) / span * (c.height - 8);
+    i ? g.lineTo(x, y) : g.moveTo(x, y);
+  });
+  g.stroke();
+}
+const client = mqtt.connect('wss://broker.hivemq.com:8884/mqtt');
+const link = document.getElementById('link');
+client.on('connect', () => { link.textContent = 'Cloud connected'; client.subscribe(TOPIC); });
+client.on('offline', () => { link.textContent = 'Offline'; });
+client.on('message', (_, payload) => {
+  let d;
+  try { d = JSON.parse(payload); } catch { return; }
+  if (!Number.isFinite(d.seq)) return;
+  rows.set(d.seq, d);  // buffered readings arrive late, so order by sequence number
+  const all = [...rows.values()].sort((a, b) => a.seq - b.seq).slice(-100);
+  const now = all[all.length - 1];
+  for (const [k] of FIELDS) {
+    document.getElementById('v-' + k).textContent = Number(now[k]).toFixed(1);
+    spark(k, all.map(r => Number(r[k])));
+  }
+  const s = document.getElementById('state');
+  s.textContent = String(now.state);
+  s.className = String(now.state).replace('?', '');
+  document.getElementById('meta').textContent =
+    `Reading ${now.seq} · position ${Number(now.lat).toFixed(4)}, ${Number(now.lon).toFixed(4)} · queued ${now.queued}`;
+});
+</script>
+</body>
+</html>
