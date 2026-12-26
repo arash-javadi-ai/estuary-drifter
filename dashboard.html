@@ -57,6 +57,8 @@ client.on('message', (_, payload) => {
   let d;
   try { d = JSON.parse(payload); } catch { return; }
   if (!Number.isFinite(d.seq)) return;
+  // A live reading (nothing queued) older than what we hold means the device restarted.
+  if (d.queued === 0 && d.seq < Math.max(0, ...rows.keys())) rows.clear();
   rows.set(d.seq, d);  // buffered readings arrive late, so order by sequence number
   const all = [...rows.values()].sort((a, b) => a.seq - b.seq).slice(-100);
   const now = all[all.length - 1];
